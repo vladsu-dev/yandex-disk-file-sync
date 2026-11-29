@@ -111,3 +111,33 @@ class SettingsTests(unittest.TestCase):
         os.link(self.env, os.path.join(self.base, "sync.log"))
         with self.assertRaisesRegex(ConfigError, "LOG_FILE"):
             self.settings(LOG_FILE="sync.log")
+
+    def test_rejects_directory_as_log_file_before_start(self):
+        os.mkdir(os.path.join(self.base, "existing"))
+        with self.assertRaisesRegex(ConfigError, "LOG_FILE"):
+            self.settings(LOG_FILE="existing")
+
+    def test_rejects_nul_in_cloud_path(self):
+        with self.assertRaisesRegex(ConfigError, "REMOTE_DIR"):
+            self.settings(REMOTE_DIR="invalid\0path")
+
+    def test_run_does_not_accept_replacement_folder_between_cycles(self):
+        settings = self.settings()
+        storage = Mock()
+        storage.get_info.side_effect = [{}, {"remote.txt": object()}]
+
+        def replace_source(seconds):
+            self.assertEqual(seconds, settings.interval)
+            os.rename(settings.local_dir, os.path.join(self.base, "old"))
+            os.mkdir(settings.local_dir)
+            sleep.side_effect = KeyboardInterrupt
+
+        with (
+            patch(
+                "file_sync.__main__.time.sleep", side_effect=replace_source
+            ) as sleep,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            run(settings, storage, Mock(), once=False)
+        storage.get_info.assert_called_once()
+        storage.delete.assert_not_called()
