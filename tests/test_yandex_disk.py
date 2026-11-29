@@ -208,3 +208,23 @@ class YandexDiskTests(unittest.TestCase):
             with self.assertRaises(CloudError):
                 storage.load(path)
         self.assertEqual(len(adapter.calls), 1)
+
+    def test_does_not_upload_file_changed_while_getting_link(self):
+        link = {"href": "https://upload.example.test/signed"}
+        storage, adapter = self.make_client((200, link), (201, None))
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "work.txt")
+            with open(path, "wb") as file:
+                file.write(b"first")
+
+            def change_then_send(request, **kwargs):
+                if request.method == "GET":
+                    with open(path, "ab") as file:
+                        file.write(b" change")
+                return original_send(request, **kwargs)
+
+            original_send = adapter.send
+            with patch.object(adapter, "send", side_effect=change_then_send):
+                with self.assertRaises(OSError):
+                    storage.load(path)
+        self.assertEqual(len(adapter.calls), 1)
