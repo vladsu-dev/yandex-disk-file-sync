@@ -48,6 +48,8 @@ def file_digest(path, algorithm):
 
 def verify_unchanged(file, before):
     """Обнаруживает изменение открытого файла во время чтения"""
+    if not os.path.samestat(before, os.lstat(file.name)):
+        raise OSError("Файл был заменён во время чтения")
     after = os.fstat(file.fileno())
     if (before.st_size, before.st_mtime_ns) != (
         after.st_size,
