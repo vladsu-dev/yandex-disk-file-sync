@@ -191,6 +191,7 @@ class YandexDisk:
                 raise CloudError(
                     f"Не получена ссылка загрузки, HTTP {response.status_code}"
                 )
+            verify_unchanged(file, before)
             uploaded = self._request(
                 "PUT",
                 response_link(response, "PUT"),
