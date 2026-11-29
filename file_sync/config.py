@@ -1,12 +1,16 @@
 """Загрузка и проверка настроек запуска"""
 
 import os
+import stat
 from dataclasses import dataclass, field
+from io import TextIOWrapper
 from math import isfinite
 from pathlib import Path
 from threading import TIMEOUT_MAX
 
 from dotenv import dotenv_values
+
+from .local_files import open_regular_file
 
 
 class ConfigError(Exception):
@@ -29,6 +33,8 @@ def required(values, name):
     value = (values.get(name) or "").strip()
     if not value:
         raise ConfigError(f"Укажите {name} в файле .env")
+    if "\0" in value:
+        raise ConfigError(f"Удалите нулевой символ из {name} в .env")
     return value
 
 
@@ -104,6 +110,8 @@ def validate_paths(local_dir, log_file, config_path):
         directory = os.stat(local_dir)
         config = os.stat(config_path)
         log = file_status(log_file)
+        if log is not None and not stat.S_ISREG(log.st_mode):
+            raise ConfigError("LOG_FILE должен указывать на обычный файл")
         if (
             is_inside(log_file, Path(local_dir), directory)
             or (log is not None and os.path.samestat(log, config))
@@ -129,7 +137,10 @@ def read_settings(env_file=".env"):
     config_path = os.path.realpath(env_file)
     base = os.path.dirname(config_path)
     try:
-        with open(config_path, encoding="utf-8-sig") as stream:
+        with (
+            open_regular_file(config_path) as binary,
+            TextIOWrapper(binary, encoding="utf-8-sig") as stream,
+        ):
             values = dotenv_values(stream=stream, interpolate=False)
     except (OSError, UnicodeError):
         raise ConfigError(
