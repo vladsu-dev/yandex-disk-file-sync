@@ -35,8 +35,14 @@ def file_logger(path):
 
 def run(settings, storage, log, once):
     """Запускает первый цикл сразу, затем выдерживает паузу между циклами"""
+    try:
+        source = os.stat(settings.local_dir)
+    except OSError:
+        raise ConfigError("Проверьте доступность LOCAL_DIR") from None
     while True:
-        success = synchronize(settings.local_dir, storage, log)
+        success = synchronize(
+            settings.local_dir, storage, log, expected_directory=source
+        )
         if once:
             return 0 if success else 1
         try:
