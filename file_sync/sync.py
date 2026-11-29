@@ -79,10 +79,14 @@ def delete_remote_files(directory, original, names, storage, logger):
     return success
 
 
-def synchronize(directory, storage, logger):
+def synchronize(directory, storage, logger, *, expected_directory=None):
     """Сверяет два полных списка перед записью изменений в облако"""
     try:
         original = os.stat(directory)
+        if expected_directory is not None and not os.path.samestat(
+            expected_directory, original
+        ):
+            raise OSError("LOCAL_DIR была заменена. Проверьте исходную папку")
         local_names = list_names(directory)
         remote = storage.get_info()
         verify_directory(directory, original)
