@@ -141,3 +141,33 @@ class SettingsTests(unittest.TestCase):
             run(settings, storage, Mock(), once=False)
         storage.get_info.assert_called_once()
         storage.delete.assert_not_called()
+
+    def test_log_filename_is_literal(self):
+        from file_sync.__main__ import file_logger
+
+        settings = self.settings(LOG_FILE="logs/{name}.log")
+        with file_logger(settings.log_file) as log:
+            log.info("Проверка")
+        self.assertTrue(os.path.isfile(settings.log_file))
+
+    def test_links_created_between_cycles_are_not_uploaded(self):
+        settings = self.settings(LOG_FILE="sync.log")
+        with open(settings.log_file, "w", encoding="utf-8") as stream:
+            stream.write("private")
+        storage = Mock()
+        storage.get_info.side_effect = [{}, {"old": object()}]
+
+        def link_files(seconds):
+            os.link(self.env, os.path.join(settings.local_dir, "a"))
+            os.link(settings.log_file, os.path.join(settings.local_dir, "b"))
+            sleep.side_effect = KeyboardInterrupt
+
+        with (
+            patch(
+                "file_sync.__main__.time.sleep", side_effect=link_files
+            ) as sleep,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            run(settings, storage, Mock(), once=False)
+        storage.load.assert_not_called()
+        storage.delete.assert_not_called()
