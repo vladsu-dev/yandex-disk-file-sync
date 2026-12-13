@@ -26,6 +26,7 @@ class Settings:
     token: str = field(repr=False)
     interval: float
     log_file: str
+    config_status: os.stat_result = field(repr=False)
 
 
 def required(values, name):
@@ -141,6 +142,7 @@ def read_settings(env_file=".env"):
             open_regular_file(config_path) as binary,
             TextIOWrapper(binary, encoding="utf-8-sig") as stream,
         ):
+            config_status = os.fstat(binary.fileno())
             values = dotenv_values(stream=stream, interpolate=False)
     except (OSError, UnicodeError):
         raise ConfigError(
@@ -171,4 +173,5 @@ def read_settings(env_file=".env"):
         token=token,
         interval=parse_interval(required(values, "SYNC_INTERVAL")),
         log_file=log_file,
+        config_status=config_status,
     )
