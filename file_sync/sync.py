@@ -3,13 +3,15 @@
 import os
 import stat
 
-from .local_files import file_digest, list_names
+from .local_files import check_protected, file_digest, list_names
 from .storage import CloudError
 
 
-def sync_file(path, remote_file, storage, logger):
+def sync_file(path, remote_file, storage, logger, protected):
     """Загружает обычный файл только при отсутствии или изменении копии"""
-    if not stat.S_ISREG(os.lstat(path).st_mode):
+    status = os.lstat(path)
+    check_protected(status, protected)
+    if not stat.S_ISREG(status.st_mode):
         return
     if remote_file is None:
         storage.load(path)
@@ -49,7 +51,9 @@ def delete_missing(directory, original, filename, storage, logger):
     logger.info("Удалён из облачной папки файл {!r}", filename)
 
 
-def sync_local_files(directory, original, names, remote, storage, logger):
+def sync_local_files(
+    directory, original, names, remote, storage, logger, protected
+):
     """Обрабатывает локальные файлы независимо друг от друга"""
     success = True
     for name in sorted(names):
@@ -60,6 +64,7 @@ def sync_local_files(directory, original, names, remote, storage, logger):
                 remote.get(name),
                 storage,
                 logger,
+                protected,
             )
         except (OSError, CloudError) as error:
             logger.error("Файл {!r}: {}", name, error)
@@ -79,7 +84,9 @@ def delete_remote_files(directory, original, names, storage, logger):
     return success
 
 
-def synchronize(directory, storage, logger, *, expected_directory=None):
+def synchronize(
+    directory, storage, logger, *, expected_directory=None, protected=()
+):
     """Сверяет два полных списка перед записью изменений в облако"""
     try:
         original = os.stat(directory)
@@ -95,7 +102,7 @@ def synchronize(directory, storage, logger, *, expected_directory=None):
         return False
 
     written = sync_local_files(
-        directory, original, local_names, remote, storage, logger
+        directory, original, local_names, remote, storage, logger, protected
     )
     if not written:
         # Сохраняем старую копию при сбое загрузки нового имени
