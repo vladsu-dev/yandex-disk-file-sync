@@ -38,7 +38,7 @@ class RecordingAdapter(BaseAdapter):
 
 
 class YandexDiskTests(unittest.TestCase):
-    def make_client(self, *responses):
+    def make_client(self, *responses, protected=()):
         session = requests.Session()
         session.trust_env = False
         adapter = RecordingAdapter(responses)
@@ -46,7 +46,9 @@ class YandexDiskTests(unittest.TestCase):
         with patch(
             "file_sync.yandex_disk.requests.Session", return_value=session
         ):
-            storage = YandexDisk("test-secret", "disk:/Резервные копии")
+            storage = YandexDisk(
+                "test-secret", "disk:/Резервные копии", protected=protected
+            )
         self.addCleanup(storage.close)
         return storage, adapter
 
@@ -228,3 +230,104 @@ class YandexDiskTests(unittest.TestCase):
                 with self.assertRaises(OSError):
                     storage.load(path)
         self.assertEqual(len(adapter.calls), 1)
+
+    def test_pending_upload_waits_for_matching_listing(self):
+        empty = (200, self.page([], 0))
+        link = (200, {"href": "https://upload.example.test/signed"})
+        item = {
+            "name": "a",
+            "type": "file",
+            "sha256": hashlib.sha256(b"data").hexdigest(),
+        }
+        storage, adapter = self.make_client(
+            empty,
+            link,
+            (202, None),
+            empty,
+            (200, self.page([item], 1)),
+            link,
+            (201, None),
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "a")
+            with open(path, "wb") as stream:
+                stream.write(b"data")
+            self.assertFalse(synchronize(folder, storage, Mock()))
+            self.assertFalse(synchronize(folder, storage, Mock()))
+            self.assertTrue(synchronize(folder, storage, Mock()))
+            self.assertEqual(len(adapter.calls), 5)
+            with open(path, "wb") as stream:
+                stream.write(b"new")
+            storage.reload(path)
+
+    def test_pending_upload_can_retry_after_timeout(self):
+        link = (200, {"href": "https://upload.example.test/signed"})
+        storage, adapter = self.make_client(
+            link, (202, None), link, (201, None)
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "empty")
+            with open(path, "wb"):
+                pass
+            with patch("time.monotonic", return_value=1):
+                with self.assertRaises(CloudError):
+                    storage.reload(path)
+                with self.assertRaises(CloudError):
+                    storage.reload(path)
+            with patch("time.monotonic", return_value=302):
+                storage.reload(path)
+        self.assertEqual(len(adapter.calls), 4)
+
+    def test_missing_folder_type_is_a_retryable_response_error(self):
+        storage, _ = self.make_client((200, {}), (200, self.page([], 0)))
+        with self.assertRaises(CloudError):
+            storage.get_info()
+        self.assertEqual(storage.get_info(), {})
+
+    def test_invalid_upload_port_is_rejected_before_put(self):
+        link = {"href": "https://upload.example.test:0/file"}
+        storage, adapter = self.make_client((200, link), (201, None))
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "a")
+            with open(path, "wb"):
+                pass
+            with self.assertRaises(CloudError):
+                storage.load(path)
+        self.assertEqual(len(adapter.calls), 1)
+
+    def test_protected_descriptor_is_rejected_before_request(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "config")
+            alias = os.path.join(folder, "alias")
+            with open(path, "wb") as stream:
+                stream.write(b"private")
+            storage, adapter = self.make_client(protected=(os.stat(path),))
+            os.link(path, alias)
+            with self.assertRaisesRegex(OSError, "Служебный"):
+                storage.reload(alias)
+            self.assertEqual(adapter.calls, [])
+
+    def test_pending_upload_defers_delete_until_md5_matches(self):
+        item = {
+            "name": "new",
+            "type": "file",
+            "md5": hashlib.md5(b"", usedforsecurity=False).hexdigest(),
+        }
+        storage, adapter = self.make_client(
+            (200, {"href": "https://upload.example.test/signed"}),
+            (202, None),
+            (200, self.page([item], 1)),
+            (404, None),
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "new")
+            with open(path, "wb"):
+                pass
+            with self.assertRaises(CloudError):
+                storage.load(path)
+            with self.assertRaises(CloudError):
+                storage.delete("old")
+            self.assertEqual(len(adapter.calls), 2)
+            storage.get_info()
+            storage.delete("old")
+            self.assertEqual(len(adapter.calls), 4)
