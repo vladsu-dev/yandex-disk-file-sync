@@ -1,6 +1,8 @@
 """Клиент REST API Яндекс Диска"""
 
+import hashlib
 import os
+import time
 from time import sleep
 from urllib.parse import urlsplit
 
@@ -8,6 +10,26 @@ import requests
 
 from .local_files import open_regular_file, verify_unchanged
 from .storage import CloudConfigError, CloudError, RemoteFile
+
+
+def uploaded_hashes(file):
+    """Вычисляет обе суммы за одно чтение для сверки после HTTP 202"""
+    file.seek(0)
+    sha256 = hashlib.sha256()
+    md5 = hashlib.md5(usedforsecurity=False)
+    while chunk := file.read(1024 * 1024):
+        sha256.update(chunk)
+        md5.update(chunk)
+    return RemoteFile(sha256.hexdigest(), md5.hexdigest())
+
+
+def matches(remote, expected):
+    """Сравнивает версии по наиболее надёжной доступной сумме"""
+    if remote is None:
+        return False
+    if remote.sha256:
+        return remote.sha256 == expected.sha256
+    return remote.md5 == expected.md5
 
 
 def valid_hash(value, length):
@@ -59,7 +81,10 @@ def response_link(response, method):
     try:
         url = urlsplit(href)
         secure = (
-            url.scheme == "https" and url.hostname and url.username is None
+            url.scheme == "https"
+            and url.hostname
+            and url.port != 0
+            and url.username is None
         )
     except ValueError:
         secure = False
@@ -71,7 +96,9 @@ def response_link(response, method):
 class YandexDisk:
     """Хранилище для файлов в одной существующей папке Яндекс Диска"""
 
-    def __init__(self, token, remote_dir):
+    def __init__(self, token, remote_dir, *, protected=()):
+        self._protected = protected
+        self._pending = {}
         self._headers = {
             "Authorization": f"OAuth {token}",
             "Accept": "application/json",
@@ -141,10 +168,12 @@ class YandexDisk:
                 f"Ошибка чтения облачной папки, HTTP {response.status_code}"
             )
         document = response_object(response)
-        if document.get("type") != "dir":
+        if document.get("type") == "file":
             raise CloudConfigError(
                 "REMOTE_DIR должен вести к папке на Яндекс Диске"
             )
+        if document.get("type") != "dir":
+            raise CloudError("Яндекс Диск не указал корректный тип ресурса")
         return parse_page(document)
 
     def get_info(self):
@@ -168,49 +197,68 @@ class YandexDisk:
             if not page or offset > total:
                 raise CloudError("Яндекс Диск вернул неполный список файлов")
 
+        self._check_pending(entries)
         return {
             name: file for name, file in entries.items() if file is not None
         }
 
+    def _check_pending(self, entries):
+        """Снимает ожидание после подтверждения версии или по таймауту"""
+        now = time.monotonic()
+        for name, (deadline, expected) in list(self._pending.items()):
+            if now >= deadline or matches(entries.get(name), expected):
+                del self._pending[name]
+
     def _upload(self, path, overwrite):
         filename = os.path.basename(path)
-        with open_regular_file(path) as file:
+        pending = self._pending.get(filename)
+        if pending and time.monotonic() < pending[0]:
+            raise CloudError("Ожидается подтверждение предыдущей загрузки")
+        self._pending.pop(filename, None)
+        with open_regular_file(path, self._protected) as file:
             before = os.fstat(file.fileno())
-            response = self._api_request(
-                "GET",
-                "/resources/upload",
-                path=self._file_path(filename),
-                overwrite=str(overwrite).lower(),
-            )
-            if response.status_code in (403, 507):
-                raise CloudError(
-                    f"Загрузка недоступна, HTTP {response.status_code}. "
-                    "Проверьте свободное место и права записи на Яндекс Диск"
-                )
-            if response.status_code != 200:
-                raise CloudError(
-                    f"Не получена ссылка загрузки, HTTP {response.status_code}"
-                )
+            url = self._upload_url(filename, overwrite)
             verify_unchanged(file, before)
             uploaded = self._request(
                 "PUT",
-                response_link(response, "PUT"),
+                url,
                 data=file if before.st_size else b"",
                 headers={"Content-Type": "application/octet-stream"},
             )
-            if uploaded.status_code == 202:
-                raise CloudError(
-                    "Яндекс Диск принял файл, но ещё обрабатывает загрузку"
-                )
-            if uploaded.status_code == 507:
-                raise CloudError(
-                    "Для загрузки не хватает места на Яндекс Диске"
-                )
-            if uploaded.status_code != 201:
-                raise CloudError(
-                    f"Ошибка загрузки, HTTP {uploaded.status_code}"
-                )
             verify_unchanged(file, before)
+            self._check_upload(uploaded.status_code, filename, file, before)
+
+    def _upload_url(self, filename, overwrite):
+        response = self._api_request(
+            "GET",
+            "/resources/upload",
+            path=self._file_path(filename),
+            overwrite=str(overwrite).lower(),
+        )
+        if response.status_code in (403, 507):
+            raise CloudError(
+                f"Загрузка недоступна, HTTP {response.status_code}. "
+                "Проверьте свободное место и права записи на Яндекс Диск"
+            )
+        if response.status_code != 200:
+            raise CloudError(
+                f"Не получена ссылка загрузки, HTTP {response.status_code}"
+            )
+        return response_link(response, "PUT")
+
+    def _check_upload(self, status, filename, file, before):
+        if status == 202:
+            # Только для отложенной операции запоминаем версию файла
+            expected = uploaded_hashes(file)
+            verify_unchanged(file, before)
+            self._pending[filename] = (time.monotonic() + 300, expected)
+            raise CloudError(
+                "Яндекс Диск принял файл, но ещё обрабатывает загрузку"
+            )
+        if status == 507:
+            raise CloudError("Для загрузки не хватает места на Яндекс Диске")
+        if status != 201:
+            raise CloudError(f"Ошибка загрузки, HTTP {status}")
 
     def load(self, path):
         """Загружает новый файл при свободном имени"""
@@ -222,6 +270,8 @@ class YandexDisk:
 
     def delete(self, filename):
         """Перемещает файл в корзину Яндекс Диска"""
+        if self._pending:
+            raise CloudError("Удаление отложено до подтверждения загрузок")
         path = self._file_path(filename)
         metadata = self._api_request(
             "GET", "/resources", path=path, fields="type,name,md5"
