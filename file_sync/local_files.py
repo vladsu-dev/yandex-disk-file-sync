@@ -20,8 +20,14 @@ def open_file_descriptor(path, flags):
     )
 
 
+def check_protected(status, protected):
+    """Распознаёт журнал и настройки даже под другим именем"""
+    if any(os.path.samestat(status, item) for item in protected):
+        raise OSError("Служебный файл обнаружен в LOCAL_DIR")
+
+
 @contextmanager
-def open_regular_file(path):
+def open_regular_file(path, protected=()):
     """Открывает только тот обычный файл, который был обнаружен по пути"""
     before = os.lstat(path)
     if not stat.S_ISREG(before.st_mode):
@@ -32,6 +38,7 @@ def open_regular_file(path):
             before, opened
         ):
             raise OSError("Файл был заменён при открытии")
+        check_protected(opened, protected)
         yield file
 
 
