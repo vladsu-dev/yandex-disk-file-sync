@@ -6,7 +6,7 @@ import sys
 import time
 from contextlib import contextmanager
 
-from .config import ConfigError, read_settings
+from .config import ConfigError, file_status, read_settings
 from .storage import CloudConfigError
 from .sync import synchronize
 from .yandex_disk import YandexDisk
@@ -20,7 +20,7 @@ def file_logger(path):
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         sink = logger.add(
-            path,
+            path.replace("{", "{{").replace("}", "}}"),
             level="INFO",
             encoding="utf-8",
             format="{time:YYYY-MM-DD HH:mm:ss ZZ} | {level:<5} | {message}",
@@ -33,15 +33,32 @@ def file_logger(path):
         logger.remove(sink)
 
 
-def run(settings, storage, log, once):
+def protected_files(settings):
+    """Запоминает служебные файлы до первой сверки"""
+    try:
+        log = file_status(settings.log_file)
+    except OSError:
+        raise ConfigError("Проверьте доступность LOG_FILE") from None
+    if log is None:
+        return (settings.config_status,)
+    return settings.config_status, log
+
+
+def run(settings, storage, log, once, *, protected=None):
     """Запускает первый цикл сразу, затем выдерживает паузу между циклами"""
     try:
         source = os.stat(settings.local_dir)
     except OSError:
         raise ConfigError("Проверьте доступность LOCAL_DIR") from None
+    if protected is None:
+        protected = protected_files(settings)
     while True:
         success = synchronize(
-            settings.local_dir, storage, log, expected_directory=source
+            settings.local_dir,
+            storage,
+            log,
+            expected_directory=source,
+            protected=protected,
         )
         if once:
             return 0 if success else 1
@@ -55,9 +72,12 @@ def start(settings, once):
     """Открывает ресурсы и передаёт управление циклу синхронизации"""
     with file_logger(settings.log_file) as log:
         log.info("Сервис запущен. Локальная папка: {}", settings.local_dir)
-        storage = YandexDisk(settings.token, settings.remote_dir)
+        protected = protected_files(settings)
+        storage = YandexDisk(
+            settings.token, settings.remote_dir, protected=protected
+        )
         try:
-            return run(settings, storage, log, once)
+            return run(settings, storage, log, once, protected=protected)
         except CloudConfigError as error:
             log.error("{}", error)
             return 2
