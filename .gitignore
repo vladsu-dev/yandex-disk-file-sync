@@ -1,6 +1,6 @@
 .env
 .env.*
-!.env.example
+config.ini
 .venv/
 .idea/
 __pycache__/
