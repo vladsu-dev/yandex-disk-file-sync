@@ -23,7 +23,7 @@ def open_file_descriptor(path, flags):
 def check_protected(status, protected):
     """Распознаёт журнал и настройки даже под другим именем"""
     if any(os.path.samestat(status, item) for item in protected):
-        raise OSError("Служебный файл обнаружен в LOCAL_DIR")
+        raise OSError("Служебный файл обнаружен в local_dir")
 
 
 @contextmanager
