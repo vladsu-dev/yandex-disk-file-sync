@@ -1,5 +1,6 @@
-"""Загрузка и проверка настроек запуска"""
+"""Чтение и проверка настроек из config.ini"""
 
+import configparser
 import os
 import stat
 from dataclasses import dataclass, field
@@ -7,8 +8,6 @@ from io import TextIOWrapper
 from math import isfinite
 from pathlib import Path
 from threading import TIMEOUT_MAX
-
-from dotenv import dotenv_values
 
 from .local_files import open_regular_file
 
@@ -19,7 +18,7 @@ class ConfigError(Exception):
 
 @dataclass(frozen=True)
 class Settings:
-    """Пять параметров из файла .env"""
+    """Пять параметров из файла config.ini"""
 
     local_dir: str
     remote_dir: str
@@ -30,17 +29,17 @@ class Settings:
 
 
 def required(values, name):
-    """Возвращает непустой параметр или сообщает, что заполнить"""
+    """Возвращает непустой параметр из config.ini или сообщает, что заполнить"""
     value = (values.get(name) or "").strip()
     if not value:
-        raise ConfigError(f"Укажите {name} в файле .env")
+        raise ConfigError(f"Укажите {name} в файле config.ini")
     if "\0" in value:
-        raise ConfigError(f"Удалите нулевой символ из {name} в .env")
+        raise ConfigError(f"Удалите нулевой символ из {name} в config.ini")
     return value
 
 
 def absolute_path(value, base):
-    """Разрешает относительный путь от папки с .env"""
+    """Разрешает относительный путь от каталога с config.ini"""
     return os.path.realpath(os.path.join(base, os.path.expanduser(value)))
 
 
@@ -50,14 +49,14 @@ def parse_interval(value):
         interval = float(value)
     except ValueError:
         raise ConfigError(
-            "SYNC_INTERVAL должен быть положительным числом секунд"
+            "Параметр interval должен быть положительным числом секунд"
         ) from None
     if not isfinite(interval) or interval <= 0:
         raise ConfigError(
-            "SYNC_INTERVAL должен быть конечным положительным числом секунд"
+            "Параметр interval должен быть конечным положительным числом"
         )
     if interval >= TIMEOUT_MAX:
-        raise ConfigError("Уменьшите значение SYNC_INTERVAL")
+        raise ConfigError("Уменьшите значение interval")
     return interval
 
 
@@ -70,7 +69,8 @@ def normalize_remote_dir(value):
         or any(part in ("", ".", "..") for part in path.split("/"))
     ):
         raise ConfigError(
-            "REMOTE_DIR должен указывать на папку, например disk:/Backup"
+            "Параметр remote_dir должен указывать на папку, "
+            "например disk:/Backup"
         )
     return f"disk:/{path}"
 
@@ -112,66 +112,83 @@ def validate_paths(local_dir, log_file, config_path):
         config = os.stat(config_path)
         log = file_status(log_file)
         if log is not None and not stat.S_ISREG(log.st_mode):
-            raise ConfigError("LOG_FILE должен указывать на обычный файл")
+            raise ConfigError(
+                "Параметр log_file должен указывать на обычный файл"
+            )
         if (
             is_inside(log_file, Path(local_dir), directory)
             or (log is not None and os.path.samestat(log, config))
             or aliases_source_file(local_dir, log)
         ):
             raise ConfigError(
-                "Укажите LOG_FILE вне LOCAL_DIR и отдельно от .env"
+                "Укажите log_file вне local_dir и отдельно от config.ini"
             )
         if is_inside(
             config_path, Path(local_dir), directory
         ) or aliases_source_file(local_dir, config):
             raise ConfigError(
-                "LOCAL_DIR должна находиться отдельно от файла .env"
+                "local_dir должна находиться отдельно от файла config.ini"
             )
     except OSError:
         raise ConfigError(
-            "Не удалось проверить LOCAL_DIR, LOG_FILE и .env"
+            "Не удалось проверить local_dir, log_file и config.ini"
         ) from None
 
 
-def read_settings(env_file=".env"):
-    """Читает настройки без изменения окружения процесса"""
-    config_path = os.path.realpath(env_file)
-    base = os.path.dirname(config_path)
+def read_config(config_path):
+    """Читает раздел settings из config.ini через configparser"""
+    parser = configparser.ConfigParser(interpolation=None)
     try:
         with (
             open_regular_file(config_path) as binary,
             TextIOWrapper(binary, encoding="utf-8-sig") as stream,
         ):
             config_status = os.fstat(binary.fileno())
-            values = dotenv_values(stream=stream, interpolate=False)
+            parser.read_file(stream)
     except (OSError, UnicodeError):
         raise ConfigError(
-            "Не удалось прочитать .env. Создайте его из .env.example"
+            "Не удалось прочитать config.ini. "
+            "Создайте его из config.example.ini"
         ) from None
+    except configparser.Error:
+        raise ConfigError(
+            "Проверьте синтаксис config.ini. "
+            "Пример находится в config.example.ini"
+        ) from None
+    if not parser.has_section("settings"):
+        raise ConfigError("Добавьте раздел [settings] в файл config.ini")
+    return parser["settings"], config_status
 
-    local_dir = absolute_path(required(values, "LOCAL_DIR"), base)
+
+def read_settings(config_file="config.ini"):
+    """Читает и проверяет настройки из config.ini"""
+    config_path = os.path.realpath(config_file)
+    base = os.path.dirname(config_path)
+    values, config_status = read_config(config_path)
+
+    local_dir = absolute_path(required(values, "local_dir"), base)
     if not os.path.isdir(local_dir):
         raise ConfigError(
-            f"Папка LOCAL_DIR не существует или недоступна: {local_dir}"
+            f"Папка local_dir не существует или недоступна: {local_dir}"
         )
 
-    log_file = absolute_path(required(values, "LOG_FILE"), base)
+    log_file = absolute_path(required(values, "log_file"), base)
     validate_paths(local_dir, log_file, config_path)
 
-    token = required(values, "YANDEX_DISK_TOKEN")
+    token = required(values, "token")
     if (
         not token.isascii()
         or not token.isprintable()
         or any(char.isspace() for char in token)
     ):
         raise ConfigError(
-            "Укажите YANDEX_DISK_TOKEN без пробелов и префикса OAuth"
+            "Укажите token без пробелов и префикса OAuth"
         )
     return Settings(
         local_dir=local_dir,
-        remote_dir=normalize_remote_dir(required(values, "REMOTE_DIR")),
+        remote_dir=normalize_remote_dir(required(values, "remote_dir")),
         token=token,
-        interval=parse_interval(required(values, "SYNC_INTERVAL")),
+        interval=parse_interval(required(values, "interval")),
         log_file=log_file,
         config_status=config_status,
     )
