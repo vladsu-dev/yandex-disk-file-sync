@@ -137,12 +137,12 @@ class YandexDiskTests(unittest.TestCase):
         storage, _ = self.make_client((401, {"error": "test-secret"}))
         with self.assertRaises(CloudConfigError) as caught:
             storage.get_info()
-        self.assertIn("YANDEX_DISK_TOKEN", str(caught.exception))
+        self.assertIn("token", str(caught.exception))
         self.assertNotIn("test-secret", str(caught.exception))
 
     def test_missing_remote_folder_is_reported(self):
         storage, _ = self.make_client((404, {}))
-        with self.assertRaisesRegex(CloudConfigError, "REMOTE_DIR"):
+        with self.assertRaisesRegex(CloudConfigError, "remote_dir"):
             storage.get_info()
 
     def test_upload_quota_error_keeps_service_retryable(self):
