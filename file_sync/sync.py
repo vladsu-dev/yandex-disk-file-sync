@@ -15,7 +15,7 @@ def sync_file(path, remote_file, storage, logger, protected):
         return
     if remote_file is None:
         storage.load(path)
-        logger.info("Загружен файл {!r}", os.path.basename(path))
+        logger.info("Загружен файл %r", os.path.basename(path))
         return
 
     algorithm = "sha256" if remote_file.sha256 else "md5"
@@ -23,7 +23,7 @@ def sync_file(path, remote_file, storage, logger, protected):
     if file_digest(path, algorithm) == expected_digest:
         return
     storage.reload(path)
-    logger.info("Обновлён файл {!r}", os.path.basename(path))
+    logger.info("Обновлён файл %r", os.path.basename(path))
 
 
 def is_missing(directory, filename):
@@ -48,7 +48,7 @@ def delete_missing(directory, original, filename, storage, logger):
     # Исчезновение всей папки нельзя считать удалением всех файлов
     verify_directory(directory, original)
     storage.delete(filename)
-    logger.info("Удалён из облачной папки файл {!r}", filename)
+    logger.info("Удалён из облачной папки файл %r", filename)
 
 
 def sync_local_files(
@@ -67,7 +67,7 @@ def sync_local_files(
                 protected,
             )
         except (OSError, CloudError) as error:
-            logger.error("Файл {!r}: {}", name, error)
+            logger.error("Файл %r: %s", name, error)
             success = False
     return success
 
@@ -79,7 +79,7 @@ def delete_remote_files(directory, original, names, storage, logger):
         try:
             delete_missing(directory, original, name, storage, logger)
         except (OSError, CloudError) as error:
-            logger.error("Удаление файла {!r}: {}", name, error)
+            logger.error("Удаление файла %r: %s", name, error)
             success = False
     return success
 
@@ -93,12 +93,12 @@ def synchronize(
         if expected_directory is not None and not os.path.samestat(
             expected_directory, original
         ):
-            raise OSError("LOCAL_DIR была заменена. Проверьте исходную папку")
+            raise OSError("local_dir была заменена. Проверьте исходную папку")
         local_names = list_names(directory)
         remote = storage.get_info()
         verify_directory(directory, original)
     except (OSError, CloudError) as error:
-        logger.error("Цикл пропущен: {}", error)
+        logger.error("Цикл пропущен: %s", error)
         return False
 
     written = sync_local_files(
