@@ -140,7 +140,7 @@ class YandexDisk:
         ):
             raise CloudConfigError(
                 f"Яндекс Диск вернул HTTP {response.status_code}. "
-                "Проверьте YANDEX_DISK_TOKEN и права чтения и записи"
+                "Проверьте token и права чтения и записи"
             )
         return response
 
@@ -161,7 +161,7 @@ class YandexDisk:
         )
         if response.status_code == 404:
             raise CloudConfigError(
-                "Папка REMOTE_DIR отсутствует. Создайте её на Яндекс Диске"
+                "Папка remote_dir отсутствует. Создайте её на Яндекс Диске"
             )
         if response.status_code != 200:
             raise CloudError(
@@ -170,7 +170,7 @@ class YandexDisk:
         document = response_object(response)
         if document.get("type") == "file":
             raise CloudConfigError(
-                "REMOTE_DIR должен вести к папке на Яндекс Диске"
+                "remote_dir должен вести к папке на Яндекс Диске"
             )
         if document.get("type") != "dir":
             raise CloudError("Яндекс Диск не указал корректный тип ресурса")
