@@ -15,22 +15,27 @@ from .yandex_disk import YandexDisk
 
 @contextmanager
 def file_logger(path):
-    """Настраивает стандартный logging для CLI и закрывает файл при выходе"""
+    """Настраивает стандартный logging для файла и консоли"""
     logger = logging.Logger("file_sync", level=logging.INFO)
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         handler = logging.FileHandler(path, encoding="utf-8")
     except OSError:
         raise ConfigError(f"Не удалось открыть log_file: {path}") from None
+    formatter = logging.Formatter(
+        "%(asctime)s | %(levelname)-5s | %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+    handler.setFormatter(formatter)
+    console = logging.StreamHandler()
+    console.setFormatter(formatter)
+    logger.addHandler(handler)
+    logger.addHandler(console)
     try:
-        formatter = logging.Formatter(
-            "%(asctime)s | %(levelname)-5s | %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S",
-        )
-        handler.setFormatter(formatter)
-        logger.addHandler(handler)
         yield logger
     finally:
+        logger.removeHandler(console)
+        console.close()
         logger.removeHandler(handler)
         handler.close()
 

@@ -101,7 +101,11 @@ class SettingsTests(unittest.TestCase):
         self.assertIn(settings.local_dir, log)
         self.assertIn("token", log)
         self.assertNotIn(settings.token, log)
-        self.assertIn("token", stderr.getvalue())
+        console = stderr.getvalue()
+        self.assertIn("Сервис запущен", console)
+        self.assertIn(settings.local_dir, console)
+        self.assertIn("Проверьте token", console)
+        self.assertNotIn(settings.token, console)
 
     def test_rejects_interval_that_cannot_be_used_by_sleep(self):
         with self.assertRaisesRegex(ConfigError, "interval"):
