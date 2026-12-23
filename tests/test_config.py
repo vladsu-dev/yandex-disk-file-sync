@@ -22,7 +22,7 @@ class SettingsTests(unittest.TestCase):
     def settings(self, **overrides):
         values = {
             "local_dir": "files",
-            "remote_dir": "Задание",
+            "remote_dir": "Документы",
             "token": "test-secret",
             "interval": "0.5",
             "log_file": "logs/sync.log",
@@ -40,7 +40,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(
             settings.local_dir, os.path.realpath(f"{self.base}/files")
         )
-        self.assertEqual(settings.remote_dir, "disk:/Задание")
+        self.assertEqual(settings.remote_dir, "disk:/Документы")
         self.assertEqual(settings.interval, 0.5)
         self.assertNotIn("test-secret", repr(settings))
 

@@ -21,7 +21,7 @@ cp config.example.ini config.ini
 
 На Windows используйте `py -3.11 -m venv .venv`, `.venv\Scripts\Activate.ps1`, `New-Item -ItemType Directory sync-source` и `Copy-Item config.example.ini config.ini` в PowerShell.
 
-1. Создайте на Яндекс Диске существующую папку `FileSyncDemo` или укажите другую папку в `remote_dir`.
+1. Создайте на Яндекс Диске существующую папку `FileSync` или укажите другую папку в `remote_dir`.
 2. Получите OAuth-токен приложения с правами `cloud_api:disk.read` и `cloud_api:disk.write`. [Инструкция Яндекса](https://yandex.ru/dev/disk-api/doc/ru/concepts/quickstart)
 3. Заполните `config.ini`, положите пробный файл в `sync-source` и выполните `python -m file_sync --once`. Проверьте папку на Диске и журнал.
 4. Для периодической работы выполните `python -m file_sync`. Остановка — Ctrl+C.
@@ -31,7 +31,7 @@ cp config.example.ini config.ini
 ```ini
 [settings]
 local_dir = ./sync-source
-remote_dir = disk:/FileSyncDemo
+remote_dir = disk:/FileSync
 token = <ваш OAuth-токен>
 interval = 15
 log_file = ./logs/file-sync.log
